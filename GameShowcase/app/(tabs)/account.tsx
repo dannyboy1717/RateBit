@@ -4,7 +4,7 @@ import { useAuthSession } from "@/hooks/useAuthSession";
 import { Image } from "expo-image";
 import { router } from "expo-router";
 import { useRef, useState } from "react";
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, useColorScheme, View } from "react-native";
+import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, useColorScheme, View, type TextInputInstance } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import type { AuthError } from "@supabase/supabase-js";
@@ -36,7 +36,7 @@ function describeAuthError(error: AuthError): string {
 
 export default function AccountTab() {
   const isDark = useColorScheme() === "dark";
-  const passwordRef = useRef<TextInput>(null);
+  const passwordRef = useRef<TextInputInstance>(null);
   const [mode, setMode] = useState<"signIn" | "create">("signIn");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");

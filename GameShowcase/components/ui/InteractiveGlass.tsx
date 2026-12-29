@@ -67,14 +67,14 @@ export default function InteractiveGlass({
 
   function pressIn() {
     "worklet";
-    scale.value = withSpring(pressedScale, SPRING);
+    scale.set(withSpring(pressedScale, SPRING));
   }
 
   function release() {
     "worklet";
-    scale.value = withSpring(1, SPRING);
-    translateX.value = withSpring(0, SPRING);
-    translateY.value = withSpring(0, SPRING);
+    scale.set(withSpring(1, SPRING));
+    translateX.set(withSpring(0, SPRING));
+    translateY.set(withSpring(0, SPRING));
   }
 
   const surface = (
@@ -89,8 +89,8 @@ export default function InteractiveGlass({
       <Pressable
         disabled={disabled}
         onPress={onPress}
-        onPressIn={() => (scale.value = withSpring(pressedScale, SPRING))}
-        onPressOut={() => (scale.value = withSpring(1, SPRING))}
+        onPressIn={() => scale.set(withSpring(pressedScale, SPRING))}
+        onPressOut={() => scale.set(withSpring(1, SPRING))}
         style={containerStyle}
         accessibilityRole="button"
         accessibilityLabel={accessibilityLabel}
@@ -115,8 +115,8 @@ export default function InteractiveGlass({
     .minDistance(0)
     .onBegin(pressIn)
     .onChange((event) => {
-      translateX.value = rubberBand(event.translationX, MAX_DRAG);
-      translateY.value = rubberBand(event.translationY, MAX_DRAG);
+      translateX.set(rubberBand(event.translationX, MAX_DRAG));
+      translateY.set(rubberBand(event.translationY, MAX_DRAG));
     })
     .onFinalize(release);
 

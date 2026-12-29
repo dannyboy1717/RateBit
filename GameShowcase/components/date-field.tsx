@@ -1,4 +1,5 @@
-import { DateTimePicker, Host } from "@expo/ui/swift-ui";
+import { DatePicker, Host } from "@expo/ui/swift-ui";
+import { datePickerStyle, tint } from "@expo/ui/swift-ui/modifiers";
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useState } from "react";
 import { Modal, Pressable, Text, useColorScheme, View } from "react-native";
@@ -56,12 +57,11 @@ export default function DateField({ label, value, onChange }: DateFieldProps) {
                     <SheetHeader title={label} onDone={commit} actionLabel="Clear" onAction={clear} actionDisabled={!value} />
 
                     <Host style={{ height: 380, marginHorizontal: 16, marginTop: 8 }} colorScheme={isDark ? "dark" : "light"}>
-                        <DateTimePicker
-                            initialDate={draft.toISOString()}
-                            onDateSelected={setDraft}
-                            displayedComponents="date"
-                            variant="graphical"
-                            color={isDark ? "#818cf8" : "#4f46e5"}
+                        <DatePicker
+                            selection={draft}
+                            onDateChange={setDraft}
+                            displayedComponents={["date"]}
+                            modifiers={[datePickerStyle("graphical"), tint(isDark ? "#818cf8" : "#4f46e5")]}
                         />
                     </Host>
                 </SafeAreaView>

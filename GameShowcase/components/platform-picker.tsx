@@ -47,6 +47,8 @@ export default function PlatformPicker({ selected, onSelectedChange, suggestions
 
     if (trimmed.length < MIN_QUERY_LENGTH) {
       latestRequestId.current += 1;
+      // Clearing stale results is the point here; the extra render is cheap.
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setResults([]);
       setSearching(false);
       setFailed(false);

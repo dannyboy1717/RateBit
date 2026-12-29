@@ -41,6 +41,8 @@ export default function SearchGameScreen() {
         const requestId = ++latestRequestId.current;
 
         if (trimmed.length < MIN_QUERY_LENGTH) {
+            // Clearing stale results is the point here; the extra render is cheap.
+            // eslint-disable-next-line react-hooks/set-state-in-effect
             setResults([]);
             setState("idle");
             return;
@@ -200,7 +202,7 @@ export default function SearchGameScreen() {
                 data={results}
                 keyExtractor={(item) => String(item.id)}
                 renderItem={renderResult}
-                ListHeaderComponent={renderStatus()}
+                ListHeaderComponent={renderStatus() ?? undefined}
                 ListFooterComponent={
                     <>
                         {manualRow}

@@ -1,5 +1,4 @@
-import { usePreventRemove } from "@react-navigation/native";
-import { router, useNavigation } from "expo-router";
+import { router, usePreventRemove } from "expo-router";
 import { useEffect, useRef, useState } from "react";
 import {
     ActivityIndicator,
@@ -12,6 +11,7 @@ import {
     useColorScheme,
     View,
     type KeyboardTypeOptions,
+    type ScrollViewInstance,
 } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -199,13 +199,13 @@ type GameFormProps = {
 /** The one form behind both Add Game and Edit Game. */
 export default function GameForm({ title, initialValues, match, returnTo, gameId, onSubmit, onSaved }: GameFormProps) {
     const insets = useSafeAreaInsets();
-    const navigation = useNavigation();
-    const scrollRef = useRef<ScrollView>(null);
+    const scrollRef = useRef<ScrollViewInstance>(null);
 
     const [initial] = useState(initialValues);
     const [values, setValues] = useState(initialValues);
     const [saving, setSaving] = useState(false);
     const [saved, setSaved] = useState(false);
+    const [discarding, setDiscarding] = useState(false);
     const [nameError, setNameError] = useState<string | undefined>(undefined);
 
     function set<K extends keyof GameFormValues>(key: K, value: GameFormValues[K]) {
@@ -229,17 +229,27 @@ export default function GameForm({ title, initialValues, match, returnTo, gameId
     const isDirty = JSON.stringify(values) !== JSON.stringify(initial);
 
     // Covers the Cancel button and the edge swipe alike.
-    usePreventRemove(isDirty && !saved, ({ data }) => {
+    usePreventRemove(isDirty && !saved && !discarding, ({ repeat }) => {
         Alert.alert("Discard changes?", undefined, [
             { text: "Keep editing", style: "cancel" },
-            { text: "Discard", style: "destructive", onPress: () => navigation.dispatch(data.action) },
+            {
+                text: "Discard",
+                style: "destructive",
+                onPress: () => {
+                    setDiscarding(true);
+                    repeat();
+                },
+            },
         ]);
     });
 
     // Leaving waits a render for the guard above to lift.
     const savedName = values.name.trim();
     const onSavedRef = useRef(onSaved);
-    onSavedRef.current = onSaved;
+
+    useEffect(() => {
+        onSavedRef.current = onSaved;
+    }, [onSaved]);
 
     useEffect(() => {
         if (saved) {
