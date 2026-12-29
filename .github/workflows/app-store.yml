@@ -1,0 +1,174 @@
+name: App Store release
+
+# Started by hand from the Actions tab. Setup and usage: .github/RELEASING.md
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: What to do
+        type: choice
+        options:
+          - Upload only
+          - Upload and submit for review
+        default: Upload only
+      release_notes:
+        description: "What's New text, required when submitting. Type \\n for a line break."
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+# Two releases at once would race over the same App Store version.
+concurrency:
+  group: app-store-release
+  cancel-in-progress: false
+
+env:
+  EAS_CLI_VERSION: 28.5.0
+  FASTLANE_VERSION: 2.243.0
+  FASTLANE_SKIP_UPDATE_CHECK: "1"
+  FASTLANE_OPT_OUT_USAGE: "1"
+  SUBMITTING: ${{ inputs.mode == 'Upload and submit for review' }}
+
+defaults:
+  run:
+    shell: bash
+    working-directory: GameShowcase
+
+jobs:
+  # Everything that can fail cheaply does so here, before an EAS build is spent.
+  check:
+    name: Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs
+        env:
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          if [ "$SUBMITTING" = "true" ]; then
+            if [ -z "${RELEASE_NOTES//[[:space:]]/}" ]; then
+              echo "::error::Fill in the What's New text to submit for review."
+              exit 1
+            fi
+            if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+              echo "::error::Only main can be submitted for review. This run is on $GITHUB_REF_NAME."
+              exit 1
+            fi
+          fi
+
+      - name: Check the backend is up
+        run: ../.github/scripts/check-backend.sh
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: GameShowcase/package-lock.json
+      - run: npm ci
+      - run: npx tsc --noEmit
+      - run: npm run lint
+
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+      - run: gem install fastlane --version "$FASTLANE_VERSION" --no-document
+      - name: Check App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: fastlane ios preflight
+
+  upload:
+    name: Build and upload
+    needs: check
+    runs-on: ubuntu-latest
+    # Mostly time spent waiting for EAS, whose free queue can be slow.
+    timeout-minutes: 240
+    outputs:
+      version: ${{ steps.build.outputs.version }}
+      build_number: ${{ steps.build.outputs.build_number }}
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: GameShowcase/package-lock.json
+      - run: npm ci
+
+      - name: Build on EAS
+        id: build
+        run: |
+          npx --yes "eas-cli@$EAS_CLI_VERSION" build \
+            --platform ios --profile production --non-interactive --json > "$RUNNER_TEMP/build.json"
+          jq -er '.[0]
+            | select(.status == "FINISHED")
+            | "id=\(.id // error("no build id"))",
+              "version=\(.appVersion // error("no version"))",
+              "build_number=\(.appBuildVersion // error("no build number"))"
+          ' "$RUNNER_TEMP/build.json" >> "$GITHUB_OUTPUT"
+
+      - name: Upload to App Store Connect
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          BUILD_ID: ${{ steps.build.outputs.id }}
+        run: |
+          key="$RUNNER_TEMP/asc.p8"
+          trap 'rm -f "$key"' EXIT
+          (umask 077 && printf '%s\n' "$ASC_KEY_P8" > "$key")
+
+          # eas submit reads the key only from eas.json, so add it to this
+          # checkout. Nothing here is committed.
+          jq --arg path "$key" --arg id "$ASC_KEY_ID" --arg issuer "$ASC_ISSUER_ID" \
+            '.submit.production.ios += {ascApiKeyPath: $path, ascApiKeyId: $id, ascApiKeyIssuerId: $issuer}' \
+            eas.json > "$RUNNER_TEMP/eas.json"
+          mv "$RUNNER_TEMP/eas.json" eas.json
+
+          npx --yes "eas-cli@$EAS_CLI_VERSION" submit \
+            --platform ios --profile production --id "$BUILD_ID" --non-interactive --wait
+
+      - name: Summarise
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+          BUILD_NUMBER: ${{ steps.build.outputs.build_number }}
+        run: echo "Uploaded **$VERSION ($BUILD_NUMBER)** to App Store Connect." >> "$GITHUB_STEP_SUMMARY"
+
+  # Its own job, so "Re-run failed jobs" retries it without building again.
+  submit:
+    name: Submit for review
+    needs: upload
+    if: ${{ inputs.mode == 'Upload and submit for review' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: ruby/setup-ruby@v1
+        with:
+          ruby-version: "3.4"
+      - run: gem install fastlane --version "$FASTLANE_VERSION" --no-document
+      - name: Submit for review
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+          APP_VERSION: ${{ needs.upload.outputs.version }}
+          BUILD_NUMBER: ${{ needs.upload.outputs.build_number }}
+          RELEASE_NOTES: ${{ inputs.release_notes }}
+        run: |
+          fastlane ios submit_review
+          echo "Submitted **$APP_VERSION ($BUILD_NUMBER)** for review. Once approved, release it from App Store Connect." >> "$GITHUB_STEP_SUMMARY"

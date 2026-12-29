@@ -1,0 +1,85 @@
+# Used by .github/workflows/app-store.yml. EAS builds and uploads the app; these
+# lanes cover what it can't do: checking App Store Connect and submitting for
+# App Review.
+
+require "json"
+
+APP_CONFIG = JSON.parse(File.read(File.expand_path("../app.json", __dir__))).fetch("expo")
+BUNDLE_ID = APP_CONFIG.fetch("ios").fetch("bundleIdentifier")
+
+default_platform(:ios)
+
+platform :ios do
+  before_all do
+    app_store_connect_api_key(
+      key_id: required_env("ASC_KEY_ID"),
+      issuer_id: required_env("ASC_ISSUER_ID"),
+      key_content: required_env("ASC_KEY_P8")
+    )
+  end
+
+  desc "Fail early on anything that would block this version"
+  lane :preflight do
+    app = find_app
+    version = APP_CONFIG.fetch("version")
+    live = app.get_live_app_store_version(platform: "IOS")&.version_string
+
+    # Apple refuses uploads for a version that's already been released.
+    if live && Gem::Version.new(version) <= Gem::Version.new(live)
+      UI.user_error!("#{live} is already live. Raise \"version\" in app.json (now #{version}) and try again.")
+    end
+
+    if ENV["SUBMITTING"] == "true" && !app.get_in_progress_review_submissions(platform: "IOS").all?(&:items_only?)
+      UI.user_error!("A review is already in progress. Finish or cancel it in App Store Connect first.")
+    end
+
+    UI.success("Ready to release #{version} (live: #{live || 'none'})")
+  end
+
+  desc "Submit an uploaded build for App Review"
+  lane :submit_review do
+    version = required_env("APP_VERSION")
+    build_number = required_env("BUILD_NUMBER")
+    notes = required_env("RELEASE_NOTES").gsub('\n', "\n")
+
+    # deliver doesn't wait for processing when it's given a build number, and
+    # letting it pick the latest build could submit the wrong one.
+    FastlaneCore::BuildWatcher.wait_for_build_processing_to_be_complete(
+      app_id: find_app.id,
+      platform: "ios",
+      app_version: version,
+      build_version: build_number,
+      poll_interval: 30,
+      timeout_duration: 90 * 60,
+      return_spaceship_testflight_build: false
+    )
+
+    deliver(
+      app_identifier: BUNDLE_ID,
+      app_version: version,
+      build_number: build_number,
+      release_notes: { "default" => notes },
+      submit_for_review: true,
+      # Approved versions wait for someone to press Release.
+      automatic_release: false,
+      # When precheck finds a problem, deliver skips the submission but still
+      # reports success.
+      run_precheck_before_submit: false,
+      skip_binary_upload: true,
+      skip_screenshots: true,
+      # Skips the HTML preview, which waits for someone to confirm it.
+      force: true
+    )
+  end
+end
+
+def required_env(name)
+  value = ENV[name].to_s
+  UI.user_error!("#{name} is missing. See .github/RELEASING.md.") if value.strip.empty?
+  value
+end
+
+def find_app
+  Spaceship::ConnectAPI::App.find(BUNDLE_ID) ||
+    UI.user_error!("This API key can't see #{BUNDLE_ID} in App Store Connect.")
+end
