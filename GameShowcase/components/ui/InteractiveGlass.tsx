@@ -25,6 +25,7 @@ type InteractiveGlassProps = PropsWithChildren<{
   /** Style for the glass surface itself (padding, radius, sizing). */
   style?: StyleProp<ViewStyle>;
   pressedScale?: number;
+  accessibilityLabel?: string;
 }>;
 
 // Snappy, slightly under-damped so it has a touch of bounce on release.
@@ -50,6 +51,7 @@ export default function InteractiveGlass({
   containerStyle,
   style,
   pressedScale = 0.95,
+  accessibilityLabel,
 }: InteractiveGlassProps) {
   const scale = useSharedValue(1);
   const translateX = useSharedValue(0);
@@ -90,6 +92,9 @@ export default function InteractiveGlass({
         onPressIn={() => (scale.value = withSpring(pressedScale, SPRING))}
         onPressOut={() => (scale.value = withSpring(1, SPRING))}
         style={containerStyle}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={{ disabled: Boolean(disabled) }}
       >
         <Animated.View style={animatedStyle}>{surface}</Animated.View>
       </Pressable>
@@ -119,7 +124,14 @@ export default function InteractiveGlass({
 
   return (
     <GestureDetector gesture={gesture}>
-      <Animated.View style={[containerStyle, animatedStyle]}>{surface}</Animated.View>
+      <Animated.View
+        style={[containerStyle, animatedStyle]}
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        // VoiceOver's double-tap doesn't reach a gesture-handler tap.
+        onAccessibilityTap={disabled ? undefined : onPress}
+      >{surface}</Animated.View>
     </GestureDetector>
   );
 }

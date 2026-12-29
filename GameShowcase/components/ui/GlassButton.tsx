@@ -10,12 +10,15 @@ import {
 } from "react-native";
 
 import InteractiveGlass from "@/components/ui/InteractiveGlass";
+import { BAR_TEXT_MAX_SCALE } from "@/constants/type";
 
 type GlassButtonProps = {
   label: string;
   onPress?: () => void;
   disabled?: boolean;
   leading?: ReactNode;
+  /** Primary fills the surface with the accent colour. One per screen. */
+  variant?: "default" | "primary";
   style?: StyleProp<ViewStyle>;
   textStyle?: StyleProp<TextStyle>;
 };
@@ -25,27 +28,36 @@ export default function GlassButton({
   onPress,
   disabled,
   leading,
+  variant = "default",
   style,
   textStyle,
 }: GlassButtonProps) {
   const colorScheme = useColorScheme();
   const isDark = colorScheme === "dark";
+  const isPrimary = variant === "primary";
 
   return (
     <InteractiveGlass
       draggable={false}
       disabled={disabled}
       onPress={onPress}
+      accessibilityLabel={label}
+      tintColor={isPrimary ? "#4f46e5" : undefined}
       containerStyle={style}
       style={[
         styles.surface,
-        isDark ? styles.surfaceDark : styles.surfaceLight,
+        isPrimary ? styles.surfacePrimary : isDark ? styles.surfaceDark : styles.surfaceLight,
         disabled ? styles.surfaceDisabled : null,
       ]}
     >
       <View style={styles.content}>
         {leading ? <View style={styles.leading}>{leading}</View> : null}
-        <Text style={[styles.label, isDark ? styles.labelDark : styles.labelLight, textStyle]}>{label}</Text>
+        <Text
+          maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE}
+          style={[styles.label, isPrimary ? styles.labelPrimary : isDark ? styles.labelDark : styles.labelLight, textStyle]}
+        >
+          {label}
+        </Text>
       </View>
     </InteractiveGlass>
   );
@@ -69,6 +81,9 @@ const styles = StyleSheet.create({
   surfaceDark: {
     backgroundColor: "rgba(15, 23, 42, 0.30)",
   },
+  surfacePrimary: {
+    backgroundColor: "#4f46e5",
+  },
   surfaceDisabled: {
     opacity: 0.6,
   },
@@ -84,14 +99,16 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
   label: {
-    fontSize: 15,
+    fontSize: 16,
     fontWeight: "600",
-    lineHeight: 18,
     includeFontPadding: false,
     textAlignVertical: "center",
   },
   labelLight: {
     color: "#1e1b4b",
+  },
+  labelPrimary: {
+    color: "#ffffff",
   },
   labelDark: {
     color: "#eef2ff",

@@ -1,42 +1,30 @@
 import InteractiveGlass from "@/components/ui/InteractiveGlass";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { usePathname, useRouter } from "expo-router";
-import { View } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useRouter } from "expo-router";
+import { useColorScheme } from "react-native";
 
-const ACCOUNT_PATH = "/account";
-
+/**
+ * Sits in the library header only. It used to float over every screen, where it
+ * covered form fields and detail rows as they scrolled underneath.
+ */
 export default function AccountButton() {
   const router = useRouter();
-  const pathname = usePathname();
-  const insets = useSafeAreaInsets();
-
-  // The account page is its own destination — don't overlay the button there.
-  if (pathname === ACCOUNT_PATH) {
-    return null;
-  }
+  const isDark = useColorScheme() === "dark";
 
   return (
     <InteractiveGlass
-      onPress={() => router.push(ACCOUNT_PATH)}
-      containerStyle={{
-        position: "absolute",
-        top: insets.top + 8,
-        right: 16,
-        zIndex: 20,
-      }}
+      draggable={false}
+      accessibilityLabel="Account"
+      onPress={() => router.push("/account")}
       style={{
-        minWidth: 44,
-        minHeight: 44,
+        width: 44,
+        height: 44,
         borderRadius: 999,
-        paddingHorizontal: 12,
         alignItems: "center",
         justifyContent: "center",
       }}
     >
-      <View style={{ alignItems: "center", justifyContent: "center" }}>
-        <Ionicons name="person-circle-outline" size={22} color="#6366f1" />
-      </View>
+      <Ionicons name="person-circle-outline" size={24} color={isDark ? "#a5b4fc" : "#4f46e5"} />
     </InteractiveGlass>
   );
 }

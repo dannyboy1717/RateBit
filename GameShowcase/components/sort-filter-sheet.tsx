@@ -1,77 +1,63 @@
-import Ionicons from "@expo/vector-icons/Ionicons";
-import { Modal, Pressable, ScrollView, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { Modal, ScrollView, Text, View } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { GameStatus } from "@/app/types/supabase";
+import type { GameStatus } from "@/app/types/supabase";
+import OptionRow from "@/components/OptionRow";
+import SheetHeader from "@/components/SheetHeader";
+import { GAME_STATUSES } from "@/constants/status";
 
 export type SortOption = "dateAdded" | "alphabetical" | "dateStarted" | "dateFinished" | "rating";
 export type SortDirection = "asc" | "desc";
-export type FilterOption = "All" | GameStatus;
 
-export const sortOptions: { value: SortOption; label: string }[] = [
-    { value: "dateAdded", label: "Date Added" },
-    { value: "alphabetical", label: "A-Z" },
-    { value: "dateStarted", label: "Date Started" },
-    { value: "dateFinished", label: "Date Finished" },
-    { value: "rating", label: "Rating" },
-];
-
-export const filterOptions: FilterOption[] = [
-    "All",
-    "Plan to Play",
-    "Started",
-    "Finished",
-    "Completed",
-    "Continuous",
-    "Paused",
-    "Dropped",
-];
-
-export const DEFAULT_SORT: SortOption = "dateAdded";
-export const DEFAULT_DIRECTION: SortDirection = "asc";
-export const DEFAULT_FILTER: FilterOption = "All";
-
-/** One-line summary of the active options, shown on the trigger button. */
-export function describeSortFilter(sortBy: SortOption, sortDirection: SortDirection, filterBy: FilterOption): string {
-    const sortLabel = sortOptions.find((option) => option.value === sortBy)?.label ?? "Date Added";
-    const arrow = sortDirection === "asc" ? "↑" : "↓";
-
-    return filterBy === "All" ? `${sortLabel} ${arrow}` : `${sortLabel} ${arrow} · ${filterBy}`;
-}
-
-type OptionRowProps = {
-    label: string;
-    selected: boolean;
-    onPress: () => void;
+export type LibraryView = {
+    sortBy: SortOption;
+    direction: SortDirection;
+    /** null shows every status. */
+    status: GameStatus | null;
+    /** null shows every platform. */
+    platform: string | null;
 };
 
-function OptionRow({ label, selected, onPress }: OptionRowProps) {
-    return (
-        <Pressable
-            className={`flex-row items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-700 ${
-                selected ? "bg-indigo-50 dark:bg-indigo-500/20" : ""
-            }`}
-            onPress={onPress}
-        >
-            <Text
-                className={`text-base ${
-                    selected ? "font-semibold text-indigo-700 dark:text-indigo-300" : "text-gray-800 dark:text-white"
-                }`}
-            >
-                {label}
-            </Text>
-            {selected ? <Ionicons name="checkmark" size={20} color="#6366f1" /> : null}
-        </Pressable>
-    );
+/** Newest first, so a game just added is at the top rather than off the bottom. */
+export const DEFAULT_VIEW: LibraryView = { sortBy: "dateAdded", direction: "desc", status: null, platform: null };
+
+type SortDefinition = {
+    value: SortOption;
+    label: string;
+    /** What each direction means for this sort, in plain words. */
+    asc: string;
+    desc: string;
+    /** The direction people usually want, applied when the sort is picked. */
+    initial: SortDirection;
+};
+
+const SORTS: SortDefinition[] = [
+    { value: "dateAdded", label: "Date added", asc: "Oldest first", desc: "Newest first", initial: "desc" },
+    { value: "alphabetical", label: "Name", asc: "A to Z", desc: "Z to A", initial: "asc" },
+    { value: "dateStarted", label: "Date started", asc: "Oldest first", desc: "Newest first", initial: "desc" },
+    { value: "dateFinished", label: "Date finished", asc: "Oldest first", desc: "Newest first", initial: "desc" },
+    { value: "rating", label: "Rating", asc: "Lowest first", desc: "Highest first", initial: "desc" },
+];
+
+function getSort(sortBy: SortOption): SortDefinition {
+    return SORTS.find((sort) => sort.value === sortBy) ?? SORTS[0];
+}
+
+/** What differs from the default view, shown beside the trigger button. Empty when nothing does. */
+export function describeView({ sortBy, direction, status, platform }: LibraryView): string {
+    const sort = getSort(sortBy);
+    const isDefaultSort = sortBy === DEFAULT_VIEW.sortBy && direction === DEFAULT_VIEW.direction;
+
+    return [isDefaultSort ? null : `${sort.label}, ${sort[direction].toLowerCase()}`, status, platform].filter(Boolean).join(" · ");
 }
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
     return (
         <View className="mb-6">
-            <Text className="px-1 mb-2 text-xs font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400">
+            <Text className="mb-2 px-1 text-sm font-semibold text-gray-600 dark:text-gray-400" accessibilityRole="header">
                 {title}
             </Text>
-            <View className="rounded-xl overflow-hidden bg-gray-50 dark:bg-gray-800">{children}</View>
+            <View className="overflow-hidden rounded-xl bg-white dark:bg-gray-900">{children}</View>
         </View>
     );
 }
@@ -79,84 +65,86 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 type SortFilterSheetProps = {
     visible: boolean;
     onClose: () => void;
-    sortBy: SortOption;
-    onSortByChange: (value: SortOption) => void;
-    sortDirection: SortDirection;
-    onSortDirectionChange: (value: SortDirection) => void;
-    filterBy: FilterOption;
-    onFilterByChange: (value: FilterOption) => void;
+    view: LibraryView;
+    onChange: (view: LibraryView) => void;
+    /** Platforms present in the library. */
+    platforms: string[];
 };
 
-export default function SortFilterSheet({
-    visible,
-    onClose,
-    sortBy,
-    onSortByChange,
-    sortDirection,
-    onSortDirectionChange,
-    filterBy,
-    onFilterByChange,
-}: SortFilterSheetProps) {
-    const isDefault = sortBy === DEFAULT_SORT && sortDirection === DEFAULT_DIRECTION && filterBy === DEFAULT_FILTER;
-
-    function reset() {
-        onSortByChange(DEFAULT_SORT);
-        onSortDirectionChange(DEFAULT_DIRECTION);
-        onFilterByChange(DEFAULT_FILTER);
-    }
+export default function SortFilterSheet({ visible, onClose, view, onChange, platforms }: SortFilterSheetProps) {
+    const insets = useSafeAreaInsets();
+    const sort = getSort(view.sortBy);
+    const isDefault = JSON.stringify(view) === JSON.stringify(DEFAULT_VIEW);
 
     return (
         <Modal visible={visible} animationType="slide" presentationStyle="pageSheet" onRequestClose={onClose}>
-            <SafeAreaView className="flex-1 bg-white dark:bg-gray-900" edges={["top", "left", "right", "bottom"]}>
-                <View className="flex-row items-center justify-between px-6 pt-5 pb-4 border-b border-gray-100 dark:border-gray-700">
-                    <Pressable onPress={reset} disabled={isDefault} hitSlop={8}>
-                        <Text className={`text-base ${isDefault ? "text-gray-300 dark:text-gray-600" : "text-indigo-600 dark:text-indigo-400"}`}>
-                            Reset
-                        </Text>
-                    </Pressable>
+            <SafeAreaView className="flex-1 bg-gray-100 dark:bg-gray-950" edges={["left", "right"]}>
+                <SheetHeader
+                    title="Sort and filter"
+                    onDone={onClose}
+                    actionLabel="Reset"
+                    onAction={() => onChange(DEFAULT_VIEW)}
+                    actionDisabled={isDefault}
+                />
 
-                    <Text className="text-lg font-semibold text-gray-900 dark:text-white">Sort & Filter</Text>
-
-                    <Pressable onPress={onClose} hitSlop={8}>
-                        <Text className="text-base font-semibold text-indigo-600 dark:text-indigo-400">Done</Text>
-                    </Pressable>
-                </View>
-
-                <ScrollView className="flex-1 px-6 pt-5" showsVerticalScrollIndicator={false}>
+                <ScrollView className="flex-1" contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 20 }}>
                     <Section title="Sort by">
-                        {sortOptions.map((option) => (
+                        {SORTS.map((option, index) => (
                             <OptionRow
                                 key={option.value}
                                 label={option.label}
-                                selected={sortBy === option.value}
-                                onPress={() => onSortByChange(option.value)}
+                                selected={view.sortBy === option.value}
+                                onPress={() => onChange({ ...view, sortBy: option.value, direction: option.initial })}
+                                last={index === SORTS.length - 1}
                             />
                         ))}
                     </Section>
 
                     <Section title="Order">
                         <OptionRow
-                            label="Ascending"
-                            selected={sortDirection === "asc"}
-                            onPress={() => onSortDirectionChange("asc")}
+                            label={sort[sort.initial]}
+                            selected={view.direction === sort.initial}
+                            onPress={() => onChange({ ...view, direction: sort.initial })}
                         />
                         <OptionRow
-                            label="Descending"
-                            selected={sortDirection === "desc"}
-                            onPress={() => onSortDirectionChange("desc")}
+                            label={sort[sort.initial === "asc" ? "desc" : "asc"]}
+                            selected={view.direction !== sort.initial}
+                            onPress={() => onChange({ ...view, direction: sort.initial === "asc" ? "desc" : "asc" })}
+                            last
                         />
                     </Section>
 
                     <Section title="Status">
-                        {filterOptions.map((option) => (
+                        <OptionRow label="All statuses" selected={view.status === null} onPress={() => onChange({ ...view, status: null })} />
+                        {GAME_STATUSES.map((status, index) => (
                             <OptionRow
-                                key={option}
-                                label={option}
-                                selected={filterBy === option}
-                                onPress={() => onFilterByChange(option)}
+                                key={status}
+                                label={status}
+                                selected={view.status === status}
+                                onPress={() => onChange({ ...view, status })}
+                                last={index === GAME_STATUSES.length - 1}
                             />
                         ))}
                     </Section>
+
+                    {platforms.length > 0 ? (
+                        <Section title="Platform">
+                            <OptionRow
+                                label="All platforms"
+                                selected={view.platform === null}
+                                onPress={() => onChange({ ...view, platform: null })}
+                            />
+                            {platforms.map((platform, index) => (
+                                <OptionRow
+                                    key={platform}
+                                    label={platform}
+                                    selected={view.platform === platform}
+                                    onPress={() => onChange({ ...view, platform })}
+                                    last={index === platforms.length - 1}
+                                />
+                            ))}
+                        </Section>
+                    ) : null}
                 </ScrollView>
             </SafeAreaView>
         </Modal>

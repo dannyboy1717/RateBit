@@ -1,92 +1,100 @@
-"use client";
-
 import IgdbCredit from "@/components/IgdbCredit";
 import GlassButton from "@/components/ui/GlassButton";
 import { useAuthSession } from "@/hooks/useAuthSession";
-import { useToast } from "@/hooks/useToast";
+import { Image } from "expo-image";
 import { router } from "expo-router";
-import { useState } from "react";
-import { ActivityIndicator, Alert, Text, TextInput, TouchableOpacity, View } from "react-native";
+import { useRef, useState } from "react";
+import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, useColorScheme, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
+
+import type { AuthError } from "@supabase/supabase-js";
 
 import { supabase } from "../lib/supabase";
 
+/** Supabase's own messages, put in terms of what to do next. */
+function describeAuthError(error: AuthError): string {
+  switch (error.code) {
+    case "invalid_credentials":
+      return "Wrong email or password.";
+    case "email_not_confirmed":
+      return "Open the link we emailed you to confirm your address, then sign in.";
+    case "user_already_exists":
+    case "email_exists":
+      return "There's already an account with that email. Sign in instead.";
+    case "over_request_rate_limit":
+    case "over_email_send_rate_limit":
+      return "Too many attempts. Wait a few minutes and try again.";
+    // These say exactly which rule was broken.
+    case "weak_password":
+    case "validation_failed":
+    case "email_address_invalid":
+      return error.message;
+    default:
+      return "Something went wrong. Check your connection and try again.";
+  }
+}
+
 export default function AccountTab() {
+  const isDark = useColorScheme() === "dark";
+  const passwordRef = useRef<TextInput>(null);
+  const [mode, setMode] = useState<"signIn" | "create">("signIn");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   const { user, loading: initialLoading } = useAuthSession();
-  const { showToast } = useToast();
 
-  async function signIn() {
-    if (!email || !password) {
-      setError("Please fill in all fields");
-      return;
-    }
+  const isCreating = mode === "create";
 
-    setLoading(true);
+  function switchMode() {
+    setMode(isCreating ? "signIn" : "create");
     setError("");
-
-    const { error: signInError } = await supabase.auth.signInWithPassword({
-      email: email.trim(),
-      password,
-    });
-
-    setLoading(false);
-
-    if (signInError) {
-      setError(signInError.message);
-    } else {
-      router.replace("/(tabs)/games");
-      setEmail("");
-      setPassword("");
-    }
   }
 
-  async function signUp() {
-    if (!email || !password) {
-      setError("Please fill in all fields");
+  async function submit() {
+    if (!email.trim() || !password) {
+      setError("Enter your email and password.");
       return;
     }
 
     setLoading(true);
     setError("");
 
-    const { data, error: signUpError } = await supabase.auth.signUp({
-      email: email.trim(),
-      password,
-    });
+    try {
+      const credentials = { email: email.trim(), password };
+      const { data, error: authError } = isCreating
+        ? await supabase.auth.signUp(credentials)
+        : await supabase.auth.signInWithPassword(credentials);
 
-    setLoading(false);
+      if (authError) {
+        setError(describeAuthError(authError));
+        return;
+      }
 
-    if (signUpError) {
-      setError(signUpError.message);
-      return;
+      setPassword("");
+
+      // With email confirmation disabled, signUp returns a session and the auth
+      // listener signs the user straight in — telling them to check their inbox
+      // would be wrong. A null session means confirmation really is pending.
+      if (!data.session) {
+        setMode("signIn");
+        Alert.alert("Check your email", `We've sent a link to ${credentials.email}. Open it, then sign in here.`);
+        return;
+      }
+
+      setEmail("");
+      router.dismissTo("/games");
+    } finally {
+      setLoading(false);
     }
-
-    setEmail("");
-    setPassword("");
-
-    // With email confirmation disabled, signUp returns a session and the auth
-    // listener signs the user straight in — telling them to check their inbox
-    // would be wrong. A null session means confirmation really is pending.
-    if (data.session) {
-      Alert.alert("Welcome", "Your account is ready.");
-      router.replace("/(tabs)/games");
-      return;
-    }
-
-    Alert.alert("Check your email", "We've sent you a link to verify your account.");
   }
 
   async function signOut() {
     const { error } = await supabase.auth.signOut();
     if (error) {
-      Alert.alert("Error", error.message);
-    } else {
-      showToast("Signed out");
+      console.warn("Sign out failed:", error.message);
+      Alert.alert("Couldn't sign out", "Check your connection and try again.");
     }
   }
 
@@ -96,7 +104,7 @@ export default function AccountTab() {
    */
   function confirmDeleteAccount() {
     Alert.alert(
-      "Delete Account",
+      "Delete your account?",
       "This permanently deletes your account and every game in your library. It cannot be undone.",
       [
         { text: "Cancel", style: "cancel" },
@@ -128,7 +136,8 @@ export default function AccountTab() {
       await supabase.auth.signOut();
       Alert.alert("Account deleted", "Your account and library have been permanently removed.");
     } catch (err) {
-      Alert.alert("Error", err instanceof Error ? err.message : "Could not delete your account.");
+      console.warn("Deleting account failed:", err);
+      Alert.alert("Couldn't delete your account", "Check your connection and try again.");
     } finally {
       setDeleting(false);
     }
@@ -136,61 +145,57 @@ export default function AccountTab() {
 
   if (initialLoading) {
     return (
-      <SafeAreaView className="flex-1 bg-white dark:bg-gray-900 justify-center items-center">
-        <ActivityIndicator size="large" color="#6366f1" />
-        <Text className="text-gray-600 dark:text-gray-400 mt-4">Loading...</Text>
-      </SafeAreaView>
+      <View className="flex-1 items-center justify-center bg-gray-100 dark:bg-gray-950">
+        <ActivityIndicator size="large" color="#6366f1" accessibilityLabel="Loading" />
+      </View>
     );
   }
 
   if (user) {
+    const details = [
+      { label: "Email", value: user.email ?? "" },
+      // Only worth a row when there's something left to do.
+      ...(user.email_confirmed_at ? [] : [{ label: "Status", value: "Email not confirmed" }]),
+    ];
+
     return (
-      <SafeAreaView className="flex-1 bg-white dark:bg-gray-900">
-        {router.canGoBack() && (
-          <View className="px-6 pt-2">
-            <GlassButton label="Back" onPress={() => router.back()} style={{ alignSelf: "flex-start", marginBottom: 12 }} />
-          </View>
-        )}
-        <View className="flex-1 justify-center px-8">
-          <View className="bg-gray-50 dark:bg-gray-800 rounded-xl p-6 mb-8">
-            <Text className="text-lg font-semibold text-gray-800 dark:text-white mb-4">Account Information</Text>
+      <SafeAreaView className="flex-1 bg-gray-100 dark:bg-gray-950" edges={["top", "left", "right"]}>
+        <View className="flex-row px-4 pb-3 pt-2">
+          <GlassButton label="Back" onPress={() => router.dismissTo("/games")} />
+        </View>
 
-            <View className="flex flex-col gap-3">
-              <View>
-                <Text className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">Email</Text>
-                <Text className="text-base text-gray-800 dark:text-white">{user.email}</Text>
-              </View>
+        <ScrollView className="flex-1" contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 40 }}>
+          <Text className="mb-4 text-3xl font-bold text-gray-900 dark:text-white" accessibilityRole="header">
+            Account
+          </Text>
 
-              <View>
-                <Text className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">User ID</Text>
-                <Text className="text-base text-gray-800 dark:text-white font-mono text-xs">{user.id}</Text>
+          <View className="mb-6 rounded-xl bg-white px-4 dark:bg-gray-900">
+            {details.map((row, index) => (
+              <View
+                key={row.label}
+                className={`flex-row justify-between py-3 ${index > 0 ? "border-t border-gray-200 dark:border-gray-800" : ""}`}
+              >
+                <Text className="mr-4 text-base text-gray-600 dark:text-gray-400">{row.label}</Text>
+                <Text className="flex-1 text-right text-base text-gray-900 dark:text-white" selectable>
+                  {row.value}
+                </Text>
               </View>
-
-              <View>
-                <Text className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">Account Created</Text>
-                <Text className="text-base text-gray-800 dark:text-white">{new Date(user.created_at).toLocaleDateString()}</Text>
-              </View>
-
-              <View>
-                <Text className="text-sm font-medium text-gray-500 dark:text-gray-400 mb-1">Email Verified</Text>
-                <View className="flex-row items-center">
-                  <View className={`w-2 h-2 rounded-full mr-2 ${user.email_confirmed_at ? "bg-green-500" : "bg-red-500"}`} />
-                  <Text className="text-base text-gray-800 dark:text-white">
-                    {user.email_confirmed_at ? "Verified" : "Not Verified"}
-                  </Text>
-                </View>
-              </View>
-            </View>
+            ))}
           </View>
 
-          <TouchableOpacity className="bg-red-600 dark:bg-red-500 rounded-lg py-4 items-center" onPress={signOut}>
-            <Text className="text-white font-semibold text-base">Sign Out</Text>
-          </TouchableOpacity>
+          <Pressable
+            className="min-h-[48px] items-center justify-center rounded-xl bg-white active:bg-gray-200 dark:bg-gray-900 dark:active:bg-gray-800"
+            onPress={signOut}
+            disabled={deleting}
+            accessibilityRole="button"
+          >
+            <Text className="text-base font-semibold text-indigo-600 dark:text-indigo-400">Sign out</Text>
+          </Pressable>
 
-          {/* Deliberately understated and set apart from Sign Out — destructive
-              and irreversible, so it shouldn't invite a stray tap. */}
-          <TouchableOpacity
-            className="mt-8 items-center py-3"
+          {/* Set well apart from Sign out — irreversible, so it shouldn't invite
+              a stray tap. */}
+          <Pressable
+            className="mt-10 min-h-[48px] items-center justify-center"
             onPress={confirmDeleteAccount}
             disabled={deleting}
             accessibilityRole="button"
@@ -199,108 +204,132 @@ export default function AccountTab() {
             {deleting ? (
               <View className="flex-row items-center">
                 <ActivityIndicator size="small" color="#dc2626" />
-                <Text className="text-red-600 dark:text-red-400 ml-2">Deleting...</Text>
+                <Text className="ml-2 text-base text-red-700 dark:text-red-400">Deleting...</Text>
               </View>
             ) : (
-              <Text className="text-red-600 dark:text-red-400 underline">Delete account</Text>
+              <Text className="text-base text-red-700 dark:text-red-400">Delete account</Text>
             )}
-          </TouchableOpacity>
+          </Pressable>
 
-          <IgdbCredit className="mt-10" />
-        </View>
+          <IgdbCredit className="mt-8" />
+        </ScrollView>
       </SafeAreaView>
     );
   }
 
+  const inputClass =
+    "min-h-[48px] rounded-lg border border-gray-300 bg-white px-4 py-3 text-gray-900 dark:border-gray-700 dark:bg-gray-900 dark:text-white";
+
   return (
-    <SafeAreaView className="flex-1 bg-white dark:bg-gray-900">
-      {/* Guarded like the signed-in branch — arriving here via the redirect in
-          app/index.tsx leaves nothing to go back to. */}
-      {router.canGoBack() && (
-        <View className="px-6 pt-2">
-          <GlassButton label="Back" onPress={() => router.back()} style={{ alignSelf: "flex-start", marginBottom: 12 }} />
-        </View>
-      )}
-      <View className="flex-1 justify-center px-8">
-        <View className="items-center mb-12">
-          <Text className="text-3xl font-bold text-gray-800 dark:text-white mb-2">Welcome Back</Text>
-          <Text className="text-gray-600 dark:text-gray-400 text-center">Sign in to your account to continue</Text>
+    <SafeAreaView className="flex-1 bg-gray-100 dark:bg-gray-950">
+      <ScrollView
+        className="flex-1"
+        automaticallyAdjustKeyboardInsets
+        keyboardDismissMode="interactive"
+        keyboardShouldPersistTaps="handled"
+        contentContainerStyle={{ flexGrow: 1, justifyContent: "center", paddingHorizontal: 24, paddingVertical: 24 }}
+      >
+        <View className="mb-8 items-center">
+          <Image
+            source={require("@/assets/images/icon.png")}
+            style={{ width: 72, height: 72, borderRadius: 16, marginBottom: 16 }}
+            accessible={false}
+          />
+          <Text className="text-3xl font-bold text-gray-900 dark:text-white" accessibilityRole="header">
+            {isCreating ? "Create account" : "Sign in"}
+          </Text>
         </View>
 
         {error ? (
-          <View className="bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-lg p-4 mb-6">
-            <Text className="text-red-700 dark:text-red-400 text-center">{error}</Text>
+          <View
+            className="mb-4 rounded-lg border border-red-300 bg-red-50 p-4 dark:border-red-800 dark:bg-red-950"
+            accessibilityLiveRegion="polite"
+          >
+            <Text className="text-base text-red-800 dark:text-red-300">{error}</Text>
           </View>
         ) : null}
 
-        <View className="space-y-4 flex flex-col gap-4">
-          <View>
-            <Text className="text-gray-700 dark:text-gray-300 font-medium mb-2">Email</Text>
-            <TextInput
-              className="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg px-4 py-4 text-gray-800 dark:text-white text-base"
-              placeholder="Enter your email"
-              placeholderTextColor="#9CA3AF"
-              value={email}
-              onChangeText={(text) => {
-                setEmail(text);
-                setError("");
-              }}
-              keyboardType="email-address"
-              autoCapitalize="none"
-              autoCorrect={false}
-              editable={!loading}
-            />
-          </View>
-
-          <View>
-            <Text className="text-gray-700 dark:text-gray-300 font-medium mb-2">Password</Text>
-            <TextInput
-              className="bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg px-4 py-4 text-gray-800 dark:text-white text-base"
-              placeholder="Enter your password"
-              placeholderTextColor="#9CA3AF"
-              secureTextEntry
-              value={password}
-              onChangeText={(text) => {
-                setPassword(text);
-                setError("");
-              }}
-              autoCapitalize="none"
-              editable={!loading}
-            />
-          </View>
-
-          <TouchableOpacity
-            className={`bg-indigo-600 dark:bg-indigo-500 rounded-lg py-4 items-center mt-6 ${loading ? "opacity-70" : ""}`}
-            onPress={signIn}
-            disabled={loading}
-          >
-            {loading ? (
-              <View className="flex-row items-center">
-                <ActivityIndicator color="white" size="small" />
-                <Text className="text-white font-semibold text-base ml-2">Signing In...</Text>
-              </View>
-            ) : (
-              <Text className="text-white font-semibold text-base">Sign In</Text>
-            )}
-          </TouchableOpacity>
-
-          <View className="flex-row items-center my-6">
-            <View className="flex-1 h-px bg-gray-300 dark:bg-gray-600" />
-            <Text className="mx-4 text-gray-500 dark:text-gray-400">or</Text>
-            <View className="flex-1 h-px bg-gray-300 dark:bg-gray-600" />
-          </View>
-
-          <TouchableOpacity
-            className={`bg-white dark:bg-gray-800 border border-indigo-600 dark:border-indigo-500 rounded-lg py-4 items-center ${loading ? "opacity-70" : ""}`}
-            onPress={signUp}
-            disabled={loading}
-          >
-            <Text className="text-indigo-600 dark:text-indigo-400 font-semibold text-base">Create Account</Text>
-          </TouchableOpacity>
+        <View className="mb-4">
+          <Text className="mb-2 text-base font-medium text-gray-700 dark:text-gray-300">Email</Text>
+          <TextInput
+            className={inputClass}
+            style={{ fontSize: 16 }}
+            value={email}
+            onChangeText={(text) => {
+              setEmail(text);
+              setError("");
+            }}
+            keyboardType="email-address"
+            textContentType="username"
+            autoComplete="email"
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="next"
+            submitBehavior="submit"
+            onSubmitEditing={() => passwordRef.current?.focus()}
+            editable={!loading}
+            accessibilityLabel="Email"
+          />
         </View>
 
-        <IgdbCredit className="mt-10" />
-      </View>
+        <View className="mb-6">
+          <Text className="mb-2 text-base font-medium text-gray-700 dark:text-gray-300">Password</Text>
+          <TextInput
+            // NativeWind drops refs on RN's function components, and Email's
+            // "next" key needs this one — so it's styled without className.
+            cssInterop={false}
+            ref={passwordRef}
+            style={{
+              minHeight: 48,
+              borderRadius: 8,
+              borderWidth: 1,
+              borderColor: isDark ? "#374151" : "#d1d5db",
+              backgroundColor: isDark ? "#111827" : "#ffffff",
+              paddingHorizontal: 16,
+              paddingVertical: 12,
+              fontSize: 16,
+              color: isDark ? "#ffffff" : "#111827",
+            }}
+            secureTextEntry
+            value={password}
+            onChangeText={(text) => {
+              setPassword(text);
+              setError("");
+            }}
+            textContentType={isCreating ? "newPassword" : "password"}
+            autoComplete={isCreating ? "new-password" : "current-password"}
+            autoCapitalize="none"
+            returnKeyType="go"
+            onSubmitEditing={() => void submit()}
+            editable={!loading}
+            accessibilityLabel="Password"
+          />
+        </View>
+
+        <Pressable
+          className={`min-h-[50px] flex-row items-center justify-center rounded-lg bg-indigo-600 active:bg-indigo-700 ${loading ? "opacity-70" : ""}`}
+          onPress={() => void submit()}
+          disabled={loading}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: loading, busy: loading }}
+        >
+          {loading ? <ActivityIndicator color="white" size="small" style={{ marginRight: 8 }} /> : null}
+          <Text className="text-base font-semibold text-white">{isCreating ? "Create account" : "Sign in"}</Text>
+        </Pressable>
+
+        <Pressable
+          className="mt-3 min-h-[48px] flex-row items-center justify-center"
+          onPress={switchMode}
+          disabled={loading}
+          accessibilityRole="button"
+        >
+          <Text className="text-base font-semibold text-indigo-600 dark:text-indigo-400">
+            {isCreating ? "Sign in instead" : "Create an account"}
+          </Text>
+        </Pressable>
+
+        <IgdbCredit className="mt-8" />
+      </ScrollView>
     </SafeAreaView>
   );
 }

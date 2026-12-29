@@ -2,11 +2,9 @@
 
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { createContext, ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
-import { StyleSheet, Text, useColorScheme, View } from "react-native";
+import { AccessibilityInfo, StyleSheet, Text, useColorScheme, View } from "react-native";
 import Animated, { useAnimatedStyle, useSharedValue, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-
-import GlassSurface from "@/components/ui/GlassSurface";
 
 const VISIBLE_MS = 2400;
 const FADE_MS = 200;
@@ -38,6 +36,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
             }
 
             setMessage(nextMessage);
+            // Live regions are Android-only, so VoiceOver has to be told directly.
+            AccessibilityInfo.announceForAccessibility(nextMessage);
             opacity.value = withTiming(1, { duration: FADE_MS });
             translateY.value = withTiming(0, { duration: FADE_MS });
 
@@ -73,20 +73,19 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
             {message ? (
                 <Animated.View
-                    // Sits below the account button, which occupies the top-right
-                    // corner. pointerEvents none so it never eats a tap.
-                    style={[{ position: "absolute", top: insets.top + 60, left: 24, right: 24, zIndex: 50 }, animatedStyle]}
+                    // pointerEvents none so it never eats a tap on the header beneath.
+                    style={[{ position: "absolute", top: insets.top, left: 12, right: 12, zIndex: 50 }, animatedStyle]}
                     pointerEvents="none"
-                    accessibilityLiveRegion="polite"
                 >
-                    <GlassSurface style={styles.surface}>
+                    {/* Opaque: over a list, glass let the text underneath show through. */}
+                    <View style={[styles.surface, { backgroundColor: isDark ? "#1f2937" : "#ffffff" }]}>
                         <View style={styles.content}>
                             <Ionicons name="checkmark-circle" size={20} color={isDark ? "#a5b4fc" : "#4f46e5"} />
                             <Text style={[styles.label, { color: isDark ? "#eef2ff" : "#1e1b4b" }]} numberOfLines={2}>
                                 {message}
                             </Text>
                         </View>
-                    </GlassSurface>
+                    </View>
                 </Animated.View>
             ) : null}
         </ToastContext.Provider>
@@ -107,6 +106,9 @@ const styles = StyleSheet.create({
     surface: {
         borderRadius: 999,
         paddingHorizontal: 18,
+        // Tall enough to cover a screen header cleanly instead of clipping it.
+        minHeight: 60,
+        justifyContent: "center",
         paddingVertical: 12,
         shadowColor: "#0f172a",
         shadowOffset: { width: 0, height: 8 },
@@ -121,7 +123,7 @@ const styles = StyleSheet.create({
         gap: 10,
     },
     label: {
-        fontSize: 15,
+        fontSize: 16,
         fontWeight: "600",
         flexShrink: 1,
     },
