@@ -1,38 +1,137 @@
-"use client";
-
+import AccountButton from "@/components/AccountButton";
 import AddGameButton from "@/components/AddGameButton";
+import GameCover from "@/components/GameCover";
 import IgdbCredit from "@/components/IgdbCredit";
+import StarRating from "@/components/StarRating";
+import StatusBadge from "@/components/StatusBadge";
+import SortFilterSheet, { DEFAULT_VIEW, describeView, type LibraryView } from "@/components/sort-filter-sheet";
 import GlassButton from "@/components/ui/GlassButton";
-import SortFilterSheet, {
-    DEFAULT_DIRECTION,
-    DEFAULT_FILTER,
-    DEFAULT_SORT,
-    describeSortFilter,
-    type FilterOption,
-    type SortDirection,
-    type SortOption,
-} from "@/components/sort-filter-sheet";
+import { parseDay } from "@/constants/dates";
 import { useAds } from "@/hooks/useAds";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useGames } from "@/hooks/useGames";
 import Ionicons from "@expo/vector-icons/Ionicons";
-import { useRouter } from "expo-router";
-import { useRef, useState } from "react";
-import { Button, FlatList, Pressable, Text, useColorScheme, View } from "react-native";
+import { Redirect, useRouter } from "expo-router";
+import { useMemo, useRef, useState, type ReactNode } from "react";
+import { ActivityIndicator, FlatList, Pressable, RefreshControl, Text, TextInput, useColorScheme, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Image } from "expo-image";
 import { BannerAd, BannerAdSize, useForeground } from "react-native-google-mobile-ads";
 import { AD_UNITS } from "../lib/ads";
 import { Game } from "../types/supabase";
+
+/** Sort key for a game, or null when it has none. */
+function sortValue(game: Game, sortBy: LibraryView["sortBy"]): number | string | null {
+    switch (sortBy) {
+        case "alphabetical":
+            return game.Name;
+        case "dateStarted":
+            return parseDay(game.Started)?.getTime() ?? null;
+        case "dateFinished":
+            return parseDay(game.Finished)?.getTime() ?? null;
+        case "rating":
+            return game.Rating;
+        default:
+            return game.id;
+    }
+}
+
+function getDisplayedGames(games: Game[], view: LibraryView, query: string): Game[] {
+    const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+
+    const matching = games.filter((game) => {
+        if (view.status && game.Status !== view.status) {
+            return false;
+        }
+
+        if (view.platform && game.Platform !== view.platform) {
+            return false;
+        }
+
+        const text = [game.Name, game["Developer/Publisher"], game.Platform].join(" ").toLowerCase();
+        return terms.every((term) => text.includes(term));
+    });
+
+    return matching.sort((a, b) => {
+        const left = sortValue(a, view.sortBy);
+        const right = sortValue(b, view.sortBy);
+
+        // Games with no value go last whichever way the list runs, so sorting by
+        // rating never opens on a screen of unrated games.
+        if (left === null || right === null) {
+            return left === right ? b.id - a.id : left === null ? 1 : -1;
+        }
+
+        const comparison =
+            typeof left === "string" || typeof right === "string" ? String(left).localeCompare(String(right)) : left - right;
+
+        return (view.direction === "asc" ? comparison : -comparison) || b.id - a.id;
+    });
+}
+
+function GameRow({ game, onPress }: { game: Game; onPress: () => void }) {
+    const developer = game["Developer/Publisher"];
+
+    return (
+        <Pressable
+            className="mx-4 mb-2 flex-row rounded-xl bg-white p-3 active:bg-gray-200 dark:bg-gray-900 dark:active:bg-gray-800"
+            onPress={onPress}
+            accessibilityRole="button"
+            accessibilityLabel={[
+                game.Name || "Untitled game",
+                game.Platform,
+                developer,
+                game.Status,
+                game.Rating ? `rated ${game.Rating} out of 10` : null,
+            ]
+                .filter(Boolean)
+                .join(", ")}
+        >
+            <GameCover uri={game.CoverUrl} width={60} />
+
+            <View className="ml-3 flex-1 justify-center">
+                <Text className="text-base font-semibold text-gray-900 dark:text-white" numberOfLines={2}>
+                    {game.Name || "Untitled game"}
+                </Text>
+                {game.Platform || developer ? (
+                    <Text className="mt-0.5 text-sm text-gray-600 dark:text-gray-400" numberOfLines={1}>
+                        {game.Platform || developer}
+                    </Text>
+                ) : null}
+                <View className="mt-2 flex-row flex-wrap items-center gap-x-3 gap-y-1">
+                    <StatusBadge status={game.Status} />
+                    {game.Rating ? <StarRating rating={game.Rating} /> : null}
+                </View>
+            </View>
+        </Pressable>
+    );
+}
+
+/** The frame every state of this screen shares, so account is always reachable. */
+function LibraryFrame({ children, count }: { children: ReactNode; count?: string }) {
+    return (
+        <SafeAreaView edges={["top", "left", "right"]} className="flex-1 bg-gray-100 dark:bg-gray-950">
+            <View className="flex-row items-center justify-between px-4 pb-2 pt-2">
+                <View className="flex-1 flex-row items-baseline">
+                    <Text className="text-3xl font-bold text-gray-900 dark:text-white" accessibilityRole="header">
+                        Library
+                    </Text>
+                    {count ? <Text className="ml-2 text-base text-gray-600 dark:text-gray-400">{count}</Text> : null}
+                </View>
+                <AccountButton />
+            </View>
+            {children}
+        </SafeAreaView>
+    );
+}
 
 export default function GamesTab() {
     const insets = useSafeAreaInsets();
     const isDark = useColorScheme() === "dark";
     const [sheetOpen, setSheetOpen] = useState(false);
-    const [sortBy, setSortBy] = useState<SortOption>(DEFAULT_SORT);
-    const [sortDirection, setSortDirection] = useState<SortDirection>(DEFAULT_DIRECTION);
-    const [filterBy, setFilterBy] = useState<FilterOption>(DEFAULT_FILTER);
+    const [view, setView] = useState<LibraryView>(DEFAULT_VIEW);
+    const [query, setQuery] = useState("");
+    const [refreshing, setRefreshing] = useState(false);
     const { user, loading: authLoading } = useAuthSession();
     const { games, loadingGames, error, fetchGames } = useGames();
     const { adsReady } = useAds();
@@ -48,260 +147,131 @@ export default function GamesTab() {
         bannerRef.current?.load();
     });
 
-    function parseSortableDate(value: string | null) {
-        if (!value) {
-            return Number.NEGATIVE_INFINITY;
-        }
-
-        const parsed = Date.parse(value);
-        return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
-    }
-
-    function getDisplayedGames() {
-        const filteredGames = filterBy === "All" ? games : games.filter((game) => (game.Status ?? "Unknown") === filterBy);
-
-        const sortedGames = [...filteredGames];
-
-        sortedGames.sort((a, b) => {
-            let comparison = 0;
-
-            switch (sortBy) {
-                case "alphabetical":
-                    comparison = (a.Name ?? "").localeCompare(b.Name ?? "");
-                    break;
-                case "dateStarted":
-                    comparison = parseSortableDate(a.Started) - parseSortableDate(b.Started);
-                    break;
-                case "dateFinished":
-                    comparison = parseSortableDate(a.Finished) - parseSortableDate(b.Finished);
-                    break;
-                case "rating":
-                    comparison = (a.Rating ?? Number.NEGATIVE_INFINITY) - (b.Rating ?? Number.NEGATIVE_INFINITY);
-                    break;
-                case "dateAdded":
-                default:
-                    comparison = a.id - b.id;
-                    break;
-            }
-
-            return sortDirection === "asc" ? comparison : comparison * -1;
-        });
-
-        return sortedGames;
-    }
-
-
-    const getStatusLabel = (status: string) => {
-        switch (status.toLowerCase()) {
-            case "started":
-                return "started";
-            case "finished":
-                return "finished";
-            case "completed":
-                return "completed";
-            case "continuous":
-                return "continuous";
-            case "dropped":
-                return "dropped";
-            case "paused":
-                return "paused";
-            case "plan to play":
-                return "plan to play";
-            default:
-                return "unknown";
-        }
-    };
-
-    const getStatusColor = (status: string) => {
-        switch (status.toLowerCase()) {
-            case "started":
-                return "text-blue-500";
-            case "finished":
-                return "text-green-500";
-            case "completed":
-                return "text-amber-300";
-            case "continuous":
-                return "text-black dark:text-white";
-            case "dropped":
-                return "text-red-500";
-            case "paused":
-                return "text-slate-500";
-            case "plan to play":
-                return "text-indigo-500";
-            default:
-                return "text-slate-500";
-        }
-    };
-
-    const renderStars = (rating: number | null) => {
-        if (!rating) {
-            return null;
-        }
-
-        const stars = [];
-        const starRating = rating / 2;
-        const fullStars = Math.floor(starRating);
-        const hasHalfStar = starRating % 1 !== 0;
-
-        for (let i = 0; i < 5; i++) {
-            if (i < fullStars) {
-                stars.push(
-                    <Text key={i} className="text-yellow-500 text-xs">
-                        ★
-                    </Text>
-                );
-            } else if (i === fullStars && hasHalfStar) {
-                stars.push(
-                    <Text key={i} className="text-yellow-500 text-xs">
-                        ☆
-                    </Text>
-                );
-            } else {
-                stars.push(
-                    <Text key={i} className="text-gray-300 dark:text-gray-600 text-xs">
-                        ★
-                    </Text>
-                );
-            }
-        }
-
-        return <View className="flex-row">{stars}</View>;
-    };
-
-    const renderGameItem = ({ item }: { item: Game }) => (
-        <Pressable
-            className="bg-white dark:bg-gray-900 mx-4 mb-3 rounded-lg shadow-sm border border-indigo-300 p-4"
-            onPress={() => router.push(`/screens/game-details?id=${item.id}`)}
-        >
-            <View className="flex-row items-center justify-between">
-                {item.CoverUrl ? (
-                    <Image
-                        source={{ uri: item.CoverUrl }}
-                        style={{ width: 48, height: 64, borderRadius: 6, marginRight: 12 }}
-                        contentFit="cover"
-                        transition={150}
-                    />
-                ) : null}
-
-                <View className="flex-1 mr-4">
-                    <Text className="text-base font-semibold text-gray-900 dark:text-white mb-1" numberOfLines={1}>
-                        {item.Name}
-                    </Text>
-                    <Text className="text-sm text-gray-600 dark:text-gray-400 mb-2" numberOfLines={1}>
-                        {item["Developer/Publisher"]}
-                    </Text>
-                    {item.Rating && <View className="flex-row items-center">{renderStars(item.Rating)}</View>}
-                </View>
-
-                <View className="items-center">
-                    <Text className={`text-xs font-medium capitalize ${getStatusColor(item.Status ?? "Unknown")}`}>
-                        {getStatusLabel(item.Status ?? "Unknown")}
-                    </Text>
-                </View>
-            </View>
-        </Pressable>
+    const platforms = useMemo(
+        () => Array.from(new Set(games.map((game) => game.Platform).filter((name): name is string => Boolean(name)))).sort(),
+        [games]
     );
 
-    const displayedGames = getDisplayedGames();
+    const displayedGames = useMemo(() => getDisplayedGames(games, view, query), [games, view, query]);
 
-    if (authLoading) {
+    async function refresh() {
+        setRefreshing(true);
+        await fetchGames();
+        setRefreshing(false);
+    }
+
+    function clearFilters() {
+        setQuery("");
+        setView((current) => ({ ...current, status: null, platform: null }));
+    }
+
+    if (!authLoading && !user) {
+        return <Redirect href="/account" />;
+    }
+
+    // A failed refresh keeps showing the games already loaded.
+    if (error && games.length === 0 && !loadingGames) {
         return (
-            <View className="flex-1 bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-indigo-900 dark:to-blue-800">
-                <View className="flex-1 flex-col items-center justify-center px-6">
-                    <Text className="text-xl font-semibold text-foreground mb-2">Checking account...</Text>
+            <LibraryFrame>
+                <View className="flex-1 items-center justify-center px-8 pb-24">
+                    <Text className="mb-2 text-center text-xl font-semibold text-gray-900 dark:text-white">
+                        Couldn&apos;t load your library
+                    </Text>
+                    <Text className="mb-6 text-center text-base text-gray-600 dark:text-gray-400">
+                        Check your connection.
+                    </Text>
+                    <GlassButton label="Try again" variant="primary" onPress={() => void fetchGames()} />
                 </View>
-            </View>
+            </LibraryFrame>
         );
     }
 
-    if (!user) {
+    if (authLoading || (loadingGames && games.length === 0)) {
         return (
-            <View className="flex-1 bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800">
-                <View className="flex-1 flex flex-col items-center justify-center px-6">
-                    <Text className="text-xl font-semibold text-black dark:text-white mb-2">You are not logged in. Open the account page to sign in.</Text>
+            <LibraryFrame>
+                <View className="flex-1 items-center justify-center pb-24">
+                    <ActivityIndicator size="large" color="#6366f1" accessibilityLabel="Loading your library" />
                 </View>
-            </View>
+            </LibraryFrame>
         );
     }
 
-    if (error) {
-        return (
-            <SafeAreaView edges={["top", "left", "right"]} className="flex-1 bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800">
-                <AddGameButton />
-                <View className="flex-1 flex flex-col items-center justify-center px-6">
-                    <Text className="text-xl font-semibold text-black dark:text-white mb-2">Oops! Something went wrong</Text>
-                    <Text className="text-muted-foreground text-center mb-6">{error}</Text>
-                    <Button title="Try Again" onPress={fetchGames} />
-                </View>
-            </SafeAreaView>
-        );
-    }
-
-    if (loadingGames) {
-        return (
-            <View className="flex-1 bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-indigo-900 dark:to-blue-800">
-                <View className="flex-1 flex flex-col items-center justify-center px-6">
-                    <Text className="text-xl font-semibold text-foreground mb-2">Loading...</Text>
-                </View>
-            </View>
-        );
-    }
-
-    // An empty library still needs the add button — it's the only way out of
-    // this state.
     if (games.length === 0) {
         return (
-            <SafeAreaView edges={["top", "left", "right"]} className="flex-1 bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-indigo-900 dark:to-blue-800">
-                <AddGameButton />
-                <View className="flex-1 flex flex-col items-center justify-center px-6">
-                    <Text className="text-xl font-semibold text-foreground mb-2">No games available</Text>
-                    <Text className="text-black dark:text-white text-center mb-6">Your game library is empty. Start building your collection!</Text>
+            <LibraryFrame>
+                <View className="flex-1 items-center justify-center px-8 pb-24">
+                    <Text className="mb-6 text-center text-xl font-semibold text-gray-900 dark:text-white">No games yet</Text>
+                    <GlassButton
+                        label="Add your first game"
+                        variant="primary"
+                        leading={<Ionicons name="add" size={20} color="#ffffff" />}
+                        onPress={() => router.push("/screens/search-game")}
+                    />
                 </View>
-            </SafeAreaView>
+            </LibraryFrame>
         );
     }
 
+    const viewSummary = describeView(view);
+    const isNarrowed = displayedGames.length !== games.length;
+    const count = isNarrowed ? `${displayedGames.length} of ${games.length}` : `${games.length}`;
+
     return (
-        <SafeAreaView edges={["top", "left", "right"]} className="flex-1 bg-gradient-to-br from-blue-50 to-indigo-100 dark:from-gray-900 dark:to-gray-800">
+        <LibraryFrame count={count}>
             <AddGameButton bottomOffset={bannerHeight ? bannerHeight + 16 : 0} />
 
-            <View className="px-4 pt-2 pb-3 flex-row items-center">
+            <View className="px-4 pb-2">
+                <TextInput
+                    className="min-h-[44px] rounded-xl bg-white px-4 py-2 text-gray-900 dark:bg-gray-900 dark:text-white"
+                    style={{ fontSize: 16 }}
+                    value={query}
+                    onChangeText={setQuery}
+                    placeholder="Search your library"
+                    placeholderTextColor={isDark ? "#9ca3af" : "#6b7280"}
+                    autoCorrect={false}
+                    returnKeyType="search"
+                    clearButtonMode="while-editing"
+                    accessibilityLabel="Search your library"
+                />
+            </View>
+
+            <View className="flex-row items-center px-4 pb-3">
                 <GlassButton
-                    label="Sort & Filter"
+                    label="Sort and filter"
                     leading={<Ionicons name="options-outline" size={18} color={isDark ? "#eef2ff" : "#1e1b4b"} />}
                     onPress={() => setSheetOpen(true)}
                 />
-                <Text className="ml-3 flex-1 text-sm text-indigo-900/70 dark:text-gray-400" numberOfLines={1}>
-                    {describeSortFilter(sortBy, sortDirection, filterBy)}
-                </Text>
+                {viewSummary ? (
+                    <Text className="ml-3 flex-1 text-sm text-gray-600 dark:text-gray-400" numberOfLines={2}>
+                        {viewSummary}
+                    </Text>
+                ) : null}
             </View>
 
             <SortFilterSheet
                 visible={sheetOpen}
                 onClose={() => setSheetOpen(false)}
-                sortBy={sortBy}
-                onSortByChange={setSortBy}
-                sortDirection={sortDirection}
-                onSortDirectionChange={setSortDirection}
-                filterBy={filterBy}
-                onFilterByChange={setFilterBy}
+                view={view}
+                onChange={setView}
+                platforms={platforms}
             />
 
             <FlatList
                 data={displayedGames}
-                extraData={`${sortBy}|${sortDirection}|${filterBy}`}
                 keyExtractor={(item) => item.id.toString()}
-                renderItem={renderGameItem}
+                renderItem={({ item }) => <GameRow game={item} onPress={() => router.push(`/screens/game-details?id=${item.id}`)} />}
                 ListEmptyComponent={
-                    <View className="mx-4 mt-8 items-center justify-center rounded-xl border border-indigo-200 bg-white/80 px-6 py-10 dark:border-gray-700 dark:bg-gray-900/70">
-                        <Text className="text-lg font-semibold text-gray-900 dark:text-white mb-2">No matching games</Text>
-                        <Text className="text-center text-gray-600 dark:text-gray-400">Try a different sort or clear the current status filter.</Text>
+                    <View className="items-center px-8 py-12">
+                        <Text className="mb-5 text-lg font-semibold text-gray-900 dark:text-white">No matching games</Text>
+                        <GlassButton label="Clear search and filters" onPress={clearFilters} />
                     </View>
                 }
                 ListFooterComponent={<IgdbCredit className="mt-6" />}
+                refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void refresh()} tintColor="#6366f1" />}
+                keyboardDismissMode="on-drag"
+                keyboardShouldPersistTaps="handled"
                 style={{ flex: 1 }}
                 contentContainerStyle={{ paddingBottom: insets.bottom + 96 + bannerHeight }}
-                showsVerticalScrollIndicator={false}
             />
 
             {/*
@@ -314,7 +284,7 @@ export default function GamesTab() {
                     // Measured from real layout rather than onSizeChange, which
                     // only fires when the ad's size *changes* — an anchored
                     // banner that settles at one size may never emit it, leaving
-                    // the Add Game button sitting on top of the ad.
+                    // the Add game button sitting on top of the ad.
                     onLayout={(event) => setBannerHeight(event.nativeEvent.layout.height)}
                     style={{ position: "absolute", left: 0, right: 0, bottom: insets.bottom, alignItems: "center" }}
                 >
@@ -326,6 +296,6 @@ export default function GamesTab() {
                     />
                 </View>
             ) : null}
-        </SafeAreaView>
+        </LibraryFrame>
     );
 }

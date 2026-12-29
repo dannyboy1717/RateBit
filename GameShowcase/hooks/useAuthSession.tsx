@@ -37,6 +37,13 @@ export function AuthSessionProvider({ children }: { children: ReactNode }) {
       setSession(session);
       setUser(session?.user ?? null);
       setLoading(false);
+    }).catch((err) => {
+      // Unreadable storage must not strand the app on the launch screen.
+      console.warn("Could not restore session:", err);
+
+      if (isMounted) {
+        setLoading(false);
+      }
     });
 
     const {

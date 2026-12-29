@@ -1,11 +1,10 @@
-"use client";
-
+import GameCover from "@/components/GameCover";
 import IgdbCredit from "@/components/IgdbCredit";
 import GlassButton from "@/components/ui/GlassButton";
-import { Image } from "expo-image";
+import { BAR_TEXT_MAX_SCALE } from "@/constants/type";
 import { router, useLocalSearchParams } from "expo-router";
 import { useEffect, useRef, useState } from "react";
-import { ActivityIndicator, FlatList, Pressable, Text, TextInput, View } from "react-native";
+import { ActivityIndicator, FlatList, Pressable, Text, TextInput, useColorScheme, View } from "react-native";
 import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { IgdbGame, mapIgdbPlatforms, searchIgdbGames } from "../lib/igdb";
@@ -13,19 +12,25 @@ import { IgdbGame, mapIgdbPlatforms, searchIgdbGames } from "../lib/igdb";
 const DEBOUNCE_MS = 350;
 const MIN_QUERY_LENGTH = 2;
 
+type SearchState = "idle" | "searching" | "done" | "failed";
+
 export default function SearchGameScreen() {
     const insets = useSafeAreaInsets();
+    const isDark = useColorScheme() === "dark";
 
-    // editId is set when matching a game that already exists in the library
-    // (from edit-game). Without it, picking a result starts a new entry.
-    const params = useLocalSearchParams<{ editId?: string; initialQuery?: string }>();
-    const editId = params.editId;
-    const isMatching = Boolean(editId);
+    // returnTo is set when a form is already open underneath and wants a match
+    // for it. Without it, picking a result starts a new entry.
+    const { returnTo, editId, initialQuery } = useLocalSearchParams<{
+        returnTo?: "add" | "edit";
+        editId?: string;
+        initialQuery?: string;
+    }>();
+    const isMatching = Boolean(returnTo);
 
-    const [query, setQuery] = useState(params.initialQuery ?? "");
+    const [query, setQuery] = useState(initialQuery ?? "");
     const [results, setResults] = useState<IgdbGame[]>([]);
-    const [searching, setSearching] = useState(false);
-    const [hasSearched, setHasSearched] = useState(false);
+    const [state, setState] = useState<SearchState>("idle");
+    const [attempt, setAttempt] = useState(0);
 
     // Responses can land out of order, so tag each request and ignore anything
     // that isn't the most recent one.
@@ -33,35 +38,34 @@ export default function SearchGameScreen() {
 
     useEffect(() => {
         const trimmed = query.trim();
+        const requestId = ++latestRequestId.current;
 
         if (trimmed.length < MIN_QUERY_LENGTH) {
-            latestRequestId.current += 1;
+            // Clearing stale results is the point here; the extra render is cheap.
+            // eslint-disable-next-line react-hooks/set-state-in-effect
             setResults([]);
-            setSearching(false);
-            setHasSearched(false);
+            setState("idle");
             return;
         }
 
-        setSearching(true);
+        setState("searching");
 
         const timer = setTimeout(async () => {
-            const requestId = ++latestRequestId.current;
             const games = await searchIgdbGames(trimmed);
 
             if (requestId !== latestRequestId.current) {
                 return;
             }
 
-            setResults(games);
-            setSearching(false);
-            setHasSearched(true);
+            setResults(games ?? []);
+            setState(games ? "done" : "failed");
         }, DEBOUNCE_MS);
 
         return () => clearTimeout(timer);
-    }, [query]);
+    }, [query, attempt]);
 
     function selectGame(game: IgdbGame) {
-        const igdbFields = {
+        const match = {
             igdbId: String(game.id),
             name: game.name,
             developer: game.developer ?? "",
@@ -69,82 +73,92 @@ export default function SearchGameScreen() {
             platforms: JSON.stringify(mapIgdbPlatforms(game.platforms)),
         };
 
-        // Hand the match back to the edit form as pending state rather than
-        // writing it here, so it lands with the user's other edits on Save.
-        if (editId) {
-            router.replace({
-                pathname: "/screens/edit-game",
-                params: { id: editId, ...igdbFields },
-            });
-            return;
+        // dismissTo goes back to the form that's still mounted underneath, so
+        // the match lands alongside anything already typed there.
+        if (returnTo === "edit" && editId) {
+            router.dismissTo({ pathname: "/screens/edit-game", params: { id: editId, ...match } });
+        } else if (returnTo === "add") {
+            router.dismissTo({ pathname: "/screens/add-game", params: match });
+        } else {
+            router.replace({ pathname: "/screens/add-game", params: match });
         }
-
-        router.replace({ pathname: "/screens/add-game", params: igdbFields });
     }
 
     function addManually() {
-        router.replace({
-            pathname: "/screens/add-game",
-            params: { name: query.trim() },
-        });
+        router.replace({ pathname: "/screens/add-game", params: { name: query.trim() } });
     }
 
-    const renderResult = ({ item }: { item: IgdbGame }) => (
-        <Pressable className="bg-white dark:bg-gray-900 mx-4 mb-3 rounded-lg shadow-sm border border-indigo-300 p-4" onPress={() => selectGame(item)}>
-            <View className="flex-row items-center">
-                {item.thumbUrl ? (
-                    <Image
-                        source={{ uri: item.thumbUrl }}
-                        style={{ width: 44, height: 59, borderRadius: 6, marginRight: 12 }}
-                        contentFit="cover"
-                        transition={150}
-                    />
-                ) : (
-                    <View style={{ width: 44, height: 59, borderRadius: 6, marginRight: 12 }} className="bg-gray-200 dark:bg-gray-700" />
-                )}
+    const renderResult = ({ item }: { item: IgdbGame }) => {
+        const byline = [item.developer, item.releaseYear].filter(Boolean).join(" · ");
+        const platforms = item.platforms.join(", ");
 
-                <View className="flex-1">
-                    <Text className="text-base font-semibold text-gray-900 dark:text-white mb-1" numberOfLines={2}>
+        return (
+            <Pressable
+                className="mx-4 mb-2 flex-row items-center rounded-xl bg-white p-3 active:bg-gray-200 dark:bg-gray-900 dark:active:bg-gray-800"
+                onPress={() => selectGame(item)}
+                accessibilityRole="button"
+                accessibilityLabel={[item.name, byline, platforms].filter(Boolean).join(", ")}
+            >
+                <GameCover uri={item.thumbUrl} width={52} />
+
+                <View className="ml-3 flex-1">
+                    <Text className="text-base font-semibold text-gray-900 dark:text-white" numberOfLines={2}>
                         {item.name}
                     </Text>
-                    <Text className="text-sm text-gray-600 dark:text-gray-400" numberOfLines={1}>
-                        {[item.developer, item.releaseYear].filter(Boolean).join(" · ") || "Unknown developer"}
-                    </Text>
+                    {byline ? <Text className="mt-0.5 text-sm text-gray-600 dark:text-gray-400">{byline}</Text> : null}
+                    {platforms ? (
+                        <Text className="mt-0.5 text-sm text-gray-600 dark:text-gray-400" numberOfLines={1}>
+                            {platforms}
+                        </Text>
+                    ) : null}
                 </View>
-            </View>
-        </Pressable>
-    );
+            </Pressable>
+        );
+    };
 
     /** Always reachable — IGDB doesn't know every game, and search can fail. */
-    const escapeHatchRow = isMatching ? (
-        <Pressable className="mx-4 mb-3 rounded-lg border border-dashed border-gray-300 dark:border-gray-600 p-4" onPress={() => router.back()}>
-            <Text className="text-indigo-600 dark:text-indigo-400 font-semibold">Leave unmatched</Text>
-            <Text className="text-sm text-gray-600 dark:text-gray-400 mt-1">Go back without attaching an IGDB game.</Text>
-        </Pressable>
-    ) : (
-        <Pressable className="mx-4 mb-3 rounded-lg border border-dashed border-gray-300 dark:border-gray-600 p-4" onPress={addManually}>
-            <Text className="text-indigo-600 dark:text-indigo-400 font-semibold">
-                {query.trim() ? `+ Add "${query.trim()}" manually` : "+ Add a game manually"}
+    const manualRow = isMatching ? null : (
+        <Pressable
+            className="mx-4 mb-2 rounded-xl border border-dashed border-gray-400 p-4 active:bg-gray-200 dark:border-gray-600 dark:active:bg-gray-800"
+            onPress={addManually}
+            accessibilityRole="button"
+        >
+            <Text className="text-base font-semibold text-indigo-600 dark:text-indigo-400">
+                {query.trim() ? `Add "${query.trim()}" manually` : "Add a game manually"}
             </Text>
-            <Text className="text-sm text-gray-600 dark:text-gray-400 mt-1">Enter the details yourself if the game isn&apos;t listed.</Text>
         </Pressable>
     );
 
     function renderStatus() {
-        if (searching) {
+        // Results stay on screen while the next search runs, so typing doesn't
+        // flash the list away on every letter.
+        if (state === "searching" && results.length === 0) {
             return (
                 <View className="items-center py-8">
-                    <ActivityIndicator size="small" color="#6366f1" />
-                    <Text className="text-gray-600 dark:text-gray-400 mt-3">Searching IGDB...</Text>
+                    <ActivityIndicator size="small" color="#6366f1" accessibilityLabel="Searching" />
                 </View>
             );
         }
 
-        if (hasSearched && results.length === 0) {
+        if (state === "failed") {
             return (
-                <View className="items-center py-8 px-6">
-                    <Text className="text-lg font-semibold text-gray-900 dark:text-white mb-2">No matches found</Text>
-                    <Text className="text-center text-gray-600 dark:text-gray-400">Try a different spelling, or add the game manually below.</Text>
+                <View className="items-center px-8 py-8" accessibilityLiveRegion="polite">
+                    <Text className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">Search isn&apos;t working right now</Text>
+                    <Text className="mb-4 text-center text-base text-gray-600 dark:text-gray-400">
+                        Check your connection.
+                    </Text>
+                    <GlassButton label="Try again" onPress={() => setAttempt((current) => current + 1)} />
+                </View>
+            );
+        }
+
+        if (state === "done" && results.length === 0) {
+            return (
+                <View className="items-center px-8 py-8" accessibilityLiveRegion="polite">
+                    <Text className="mb-2 text-lg font-semibold text-gray-900 dark:text-white">No matches found</Text>
+                    <Text className="text-center text-base text-gray-600 dark:text-gray-400">
+                        Try a shorter name or a different spelling.
+                    </Text>
                 </View>
             );
         }
@@ -153,26 +167,34 @@ export default function SearchGameScreen() {
     }
 
     return (
-        <SafeAreaView className="flex-1 bg-white dark:bg-gray-900">
-            <View className="px-6 pt-4 pb-2">
-                <GlassButton label="Cancel" onPress={() => router.back()} style={{ alignSelf: "flex-start", marginBottom: 16 }} />
-
-                <Text className="text-2xl font-bold text-gray-800 dark:text-white mb-2">
-                    {isMatching ? "Match on IGDB" : "Add Game"}
+        <SafeAreaView className="flex-1 bg-gray-100 dark:bg-gray-950" edges={["top", "left", "right"]}>
+            <View className="flex-row items-center px-4 pb-3 pt-2">
+                <View className="flex-1 items-start">
+                    <GlassButton label="Cancel" onPress={() => router.back()} />
+                </View>
+                <Text
+                    className="text-lg font-semibold text-gray-900 dark:text-white"
+                    accessibilityRole="header"
+                    maxFontSizeMultiplier={BAR_TEXT_MAX_SCALE}
+                >
+                    {isMatching ? "Find on IGDB" : "Add game"}
                 </Text>
-                <Text className="text-gray-600 dark:text-gray-400 mb-4">
-                    {isMatching ? "Pick the game this entry refers to" : "Search for a game, or add your own"}
-                </Text>
+                <View className="flex-1" />
+            </View>
 
+            <View className="px-4 pb-3">
                 <TextInput
-                    className="bg-white dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-lg px-4 py-3 text-gray-800 dark:text-white"
+                    className="min-h-[48px] rounded-xl bg-white px-4 py-3 text-gray-900 dark:bg-gray-900 dark:text-white"
+                    style={{ fontSize: 16 }}
                     value={query}
                     onChangeText={setQuery}
-                    placeholder="Search by name..."
-                    placeholderTextColor="#9CA3AF"
+                    placeholder="Search by name"
+                    placeholderTextColor={isDark ? "#9ca3af" : "#6b7280"}
                     autoFocus
                     autoCorrect={false}
                     returnKeyType="search"
+                    clearButtonMode="while-editing"
+                    accessibilityLabel="Search by name"
                 />
             </View>
 
@@ -180,16 +202,17 @@ export default function SearchGameScreen() {
                 data={results}
                 keyExtractor={(item) => String(item.id)}
                 renderItem={renderResult}
-                ListHeaderComponent={renderStatus()}
+                ListHeaderComponent={renderStatus() ?? undefined}
                 ListFooterComponent={
                     <>
-                        {escapeHatchRow}
-                        <IgdbCredit className="mt-2" />
+                        {manualRow}
+                        <IgdbCredit className="mt-4" />
                     </>
                 }
+                automaticallyAdjustKeyboardInsets
+                keyboardDismissMode="on-drag"
                 keyboardShouldPersistTaps="handled"
-                contentContainerStyle={{ paddingTop: 8, paddingBottom: insets.bottom + 24 }}
-                showsVerticalScrollIndicator={false}
+                contentContainerStyle={{ paddingBottom: insets.bottom + 24 }}
             />
         </SafeAreaView>
     );

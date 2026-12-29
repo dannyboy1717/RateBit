@@ -1,6 +1,5 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useRouter } from "expo-router";
-import { useColorScheme } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import GlassButton from "@/components/ui/GlassButton";
@@ -26,12 +25,12 @@ type AddGameButtonProps = {
 export default function AddGameButton({ bottomOffset = 0 }: AddGameButtonProps) {
     const router = useRouter();
     const insets = useSafeAreaInsets();
-    const isDark = useColorScheme() === "dark";
 
     return (
         <GlassButton
-            label="Add Game"
-            leading={<Ionicons name="add" size={20} color={isDark ? "#eef2ff" : "#1e1b4b"} />}
+            label="Add game"
+            variant="primary"
+            leading={<Ionicons name="add" size={20} color="#ffffff" />}
             onPress={() => router.push("/screens/search-game")}
             style={{
                 position: "absolute",

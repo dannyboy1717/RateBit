@@ -1,14 +1,18 @@
 import Ionicons from "@expo/vector-icons/Ionicons";
 import { useState } from "react";
-import { Modal, Pressable, ScrollView, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { Modal, Pressable, ScrollView, Text, useColorScheme, View } from "react-native";
+import { SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+
+import OptionRow from "@/components/OptionRow";
+import SheetHeader from "@/components/SheetHeader";
+import StarRating from "@/components/StarRating";
 
 export interface RatingPickerProps {
     onValueChange: (rating: number) => void;
     value: number;
 }
 
-/** Matches the sentinel add-game and edit-game use for "not rated yet". */
+/** Matches the sentinel the game form uses for "not rated yet". */
 export const NO_RATING = -1;
 
 const RATINGS = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
@@ -21,7 +25,9 @@ const RATINGS = [10, 9, 8, 7, 6, 5, 4, 3, 2, 1];
  * Highest first, because that's the end of the scale in demand.
  */
 export default function RatingPicker({ value, onValueChange }: RatingPickerProps) {
+    const insets = useSafeAreaInsets();
     const [open, setOpen] = useState(false);
+    const isDark = useColorScheme() === "dark";
     const hasRating = value > 0;
 
     function select(rating: number) {
@@ -31,65 +37,44 @@ export default function RatingPicker({ value, onValueChange }: RatingPickerProps
 
     return (
         <View className="mb-4">
-            <Text className="text-gray-700 dark:text-gray-300 font-medium mb-2">Rating</Text>
+            <Text className="mb-2 text-base font-medium text-gray-700 dark:text-gray-300">Rating</Text>
 
             <Pressable
-                className="flex-row items-center justify-between bg-white dark:bg-gray-800 border border-gray-300 dark:border-gray-600 rounded-lg px-4 py-4"
+                className="min-h-[48px] flex-row items-center justify-between rounded-lg border border-gray-300 bg-gray-50 px-4 py-3 dark:border-gray-700 dark:bg-gray-800"
                 onPress={() => setOpen(true)}
                 accessibilityRole="button"
                 accessibilityLabel={hasRating ? `Rating: ${value} out of 10` : "Rating: not rated"}
             >
-                <View className="flex-row items-center">
-                    {hasRating ? <Ionicons name="star" size={16} color="#facc15" style={{ marginRight: 6 }} /> : null}
-                    <Text className={`text-base ${hasRating ? "text-gray-800 dark:text-white" : "text-gray-400 dark:text-gray-500"}`}>
-                        {hasRating ? `${value} / 10` : "Not rated"}
-                    </Text>
-                </View>
-                <Ionicons name="chevron-down" size={18} color="#9CA3AF" />
+                {hasRating ? (
+                    <StarRating rating={value} size={18} showValue />
+                ) : (
+                    <Text className="text-base text-gray-500 dark:text-gray-400">Not rated</Text>
+                )}
+                <Ionicons name="chevron-down" size={18} color={isDark ? "#9ca3af" : "#6b7280"} />
             </Pressable>
 
             <Modal visible={open} animationType="slide" presentationStyle="pageSheet" onRequestClose={() => setOpen(false)}>
-                <SafeAreaView className="flex-1 bg-white dark:bg-gray-900" edges={["top", "left", "right", "bottom"]}>
-                    <View className="flex-row items-center justify-between px-6 pt-5 pb-4 border-b border-gray-100 dark:border-gray-700">
-                        <Pressable onPress={() => select(NO_RATING)} disabled={!hasRating} hitSlop={8}>
-                            <Text className={`text-base ${hasRating ? "text-indigo-600 dark:text-indigo-400" : "text-gray-300 dark:text-gray-600"}`}>
-                                Clear
-                            </Text>
-                        </Pressable>
+                <SafeAreaView className="flex-1 bg-gray-100 dark:bg-gray-950" edges={["left", "right"]}>
+                    <SheetHeader
+                        title="Rating"
+                        onDone={() => setOpen(false)}
+                        actionLabel="Clear"
+                        onAction={() => select(NO_RATING)}
+                        actionDisabled={!hasRating}
+                    />
 
-                        <Text className="text-lg font-semibold text-gray-900 dark:text-white">Rating</Text>
-
-                        <Pressable onPress={() => setOpen(false)} hitSlop={8}>
-                            <Text className="text-base font-semibold text-indigo-600 dark:text-indigo-400">Done</Text>
-                        </Pressable>
-                    </View>
-
-                    <ScrollView className="flex-1 px-6 pt-5" showsVerticalScrollIndicator={false}>
-                        <View className="rounded-xl overflow-hidden bg-gray-50 dark:bg-gray-800 mb-6">
-                            {RATINGS.map((rating) => {
-                                const selected = value === rating;
-
-                                return (
-                                    <Pressable
-                                        key={rating}
-                                        className={`flex-row items-center justify-between px-4 py-3 border-b border-gray-100 dark:border-gray-700 ${
-                                            selected ? "bg-indigo-50 dark:bg-indigo-500/20" : ""
-                                        }`}
-                                        onPress={() => select(rating)}
-                                    >
-                                        <Text
-                                            className={`text-base ${
-                                                selected
-                                                    ? "font-semibold text-indigo-700 dark:text-indigo-300"
-                                                    : "text-gray-800 dark:text-white"
-                                            }`}
-                                        >
-                                            {rating}
-                                        </Text>
-                                        {selected ? <Ionicons name="checkmark" size={20} color="#6366f1" /> : null}
-                                    </Pressable>
-                                );
-                            })}
+                    <ScrollView className="flex-1" contentContainerStyle={{ padding: 20, paddingBottom: insets.bottom + 20 }}>
+                        <View className="mb-6 overflow-hidden rounded-xl bg-white dark:bg-gray-900">
+                            {RATINGS.map((rating, index) => (
+                                <OptionRow
+                                    key={rating}
+                                    label={String(rating)}
+                                    accessibilityLabel={`${rating} out of 10`}
+                                    selected={value === rating}
+                                    onPress={() => select(rating)}
+                                    last={index === RATINGS.length - 1}
+                                />
+                            ))}
                         </View>
                     </ScrollView>
                 </SafeAreaView>

@@ -25,6 +25,7 @@ type InteractiveGlassProps = PropsWithChildren<{
   /** Style for the glass surface itself (padding, radius, sizing). */
   style?: StyleProp<ViewStyle>;
   pressedScale?: number;
+  accessibilityLabel?: string;
 }>;
 
 // Snappy, slightly under-damped so it has a touch of bounce on release.
@@ -50,6 +51,7 @@ export default function InteractiveGlass({
   containerStyle,
   style,
   pressedScale = 0.95,
+  accessibilityLabel,
 }: InteractiveGlassProps) {
   const scale = useSharedValue(1);
   const translateX = useSharedValue(0);
@@ -65,14 +67,14 @@ export default function InteractiveGlass({
 
   function pressIn() {
     "worklet";
-    scale.value = withSpring(pressedScale, SPRING);
+    scale.set(withSpring(pressedScale, SPRING));
   }
 
   function release() {
     "worklet";
-    scale.value = withSpring(1, SPRING);
-    translateX.value = withSpring(0, SPRING);
-    translateY.value = withSpring(0, SPRING);
+    scale.set(withSpring(1, SPRING));
+    translateX.set(withSpring(0, SPRING));
+    translateY.set(withSpring(0, SPRING));
   }
 
   const surface = (
@@ -87,9 +89,12 @@ export default function InteractiveGlass({
       <Pressable
         disabled={disabled}
         onPress={onPress}
-        onPressIn={() => (scale.value = withSpring(pressedScale, SPRING))}
-        onPressOut={() => (scale.value = withSpring(1, SPRING))}
+        onPressIn={() => scale.set(withSpring(pressedScale, SPRING))}
+        onPressOut={() => scale.set(withSpring(1, SPRING))}
         style={containerStyle}
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        accessibilityState={{ disabled: Boolean(disabled) }}
       >
         <Animated.View style={animatedStyle}>{surface}</Animated.View>
       </Pressable>
@@ -110,8 +115,8 @@ export default function InteractiveGlass({
     .minDistance(0)
     .onBegin(pressIn)
     .onChange((event) => {
-      translateX.value = rubberBand(event.translationX, MAX_DRAG);
-      translateY.value = rubberBand(event.translationY, MAX_DRAG);
+      translateX.set(rubberBand(event.translationX, MAX_DRAG));
+      translateY.set(rubberBand(event.translationY, MAX_DRAG));
     })
     .onFinalize(release);
 
@@ -119,7 +124,14 @@ export default function InteractiveGlass({
 
   return (
     <GestureDetector gesture={gesture}>
-      <Animated.View style={[containerStyle, animatedStyle]}>{surface}</Animated.View>
+      <Animated.View
+        style={[containerStyle, animatedStyle]}
+        accessible
+        accessibilityRole="button"
+        accessibilityLabel={accessibilityLabel}
+        // VoiceOver's double-tap doesn't reach a gesture-handler tap.
+        onAccessibilityTap={disabled ? undefined : onPress}
+      >{surface}</Animated.View>
     </GestureDetector>
   );
 }

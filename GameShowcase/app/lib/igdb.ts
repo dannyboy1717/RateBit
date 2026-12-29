@@ -54,11 +54,11 @@ export function mapIgdbPlatforms(names: string[]): GamePlatform[] {
 /**
  * Searches IGDB via the Edge Function, which holds the API credentials.
  *
- * Never throws: search is an optional convenience on top of manual entry, so a
- * failure here degrades to an empty result list rather than blocking the user
- * from adding a game.
+ * Never throws: search is an optional convenience on top of manual entry.
+ * Returns null when the search itself failed, so the screen can say so instead
+ * of claiming the game doesn't exist.
  */
-export async function searchIgdbGames(query: string): Promise<IgdbGame[]> {
+export async function searchIgdbGames(query: string): Promise<IgdbGame[] | null> {
   try {
     const { data, error } = await supabase.functions.invoke<{ results?: IgdbGame[] }>("igdb-search", {
       body: { query },
@@ -66,23 +66,23 @@ export async function searchIgdbGames(query: string): Promise<IgdbGame[]> {
 
     if (error) {
       console.warn("IGDB search failed:", error.message);
-      return [];
+      return null;
     }
 
     return data?.results ?? [];
   } catch (err) {
     console.warn("IGDB search failed:", err);
-    return [];
+    return null;
   }
 }
 
 /**
  * Searches IGDB's platform list for the picker.
  *
- * Degrades to an empty list on failure like searchIgdbGames, since the picker
- * always offers COMMON_PLATFORMS and free-text entry as a fallback.
+ * Returns null on failure like searchIgdbGames. The picker always offers
+ * COMMON_PLATFORMS and free-text entry as a fallback.
  */
-export async function searchIgdbPlatforms(query: string): Promise<string[]> {
+export async function searchIgdbPlatforms(query: string): Promise<string[] | null> {
   try {
     const { data, error } = await supabase.functions.invoke<{ results?: string[] }>("igdb-search", {
       body: { query, type: "platform" },
@@ -90,12 +90,12 @@ export async function searchIgdbPlatforms(query: string): Promise<string[]> {
 
     if (error) {
       console.warn("IGDB platform search failed:", error.message);
-      return [];
+      return null;
     }
 
     return data?.results ?? [];
   } catch (err) {
     console.warn("IGDB platform search failed:", err);
-    return [];
+    return null;
   }
 }
